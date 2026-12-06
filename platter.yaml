@@ -1,0 +1,77 @@
+minimumLimaVersion: 2.0.0
+
+cpus: 4
+memory: "12GiB"
+disk: "60GiB"
+
+mounts:
+- location: "~/.dotfiles"
+  mountPoint: "{{.Home}}/.dotfiles"
+  writable: false
+  # Lima's default for read-only 9p mounts is cache=fscache, which keeps serving stale
+  # file contents after the host edits them. mmap reads through to the host.
+  9p:
+    cache: "mmap"
+
+containerd:
+  system: false
+  user: false
+
+ssh:
+  forwardAgent: false
+
+provision:
+- mode: data
+  path: /etc/profile.d/99-linuxbrew.sh
+  content: |
+    ulimit -n 65536
+    [ -e /home/linuxbrew/.linuxbrew/bin/brew ] && eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+
+- mode: system
+  script: |
+    #!/bin/bash
+    set -eux -o pipefail
+
+    mise_copr="/etc/yum.repos.d/_copr:copr.fedorainfracloud.org:jdxcode:mise.repo"
+    test -e "$mise_copr" || dnf -y copr enable jdxcode/mise
+
+    # procps-ng, curl, & file are Homebrew's build requirements.
+    packages=(fish podman podman-compose git gnupg2 mise procps-ng curl file)
+    if ! rpm -q "${packages[@]}" >/dev/null; then
+      dnf -y install "${packages[@]}"
+    fi
+
+    groups=(development-tools c-development)
+    for group in "${groups[@]}"; do
+      if ! dnf -q group list --installed | grep -w "$group" >/dev/null; then
+        dnf -y group install "$group"
+      fi
+    done
+
+- mode: user
+  script: |
+    #!/bin/bash
+    set -eux -o pipefail
+
+    mkdir -p ~/.config/mise
+    cat > ~/.config/mise/miserc.local.toml <<'EOF'
+    env = ["lima"]
+    EOF
+    cat > ~/.config/mise/config.local.toml <<'EOF'
+    [settings]
+    trusted_config_paths = ["~/.dotfiles"]
+    locked = true
+    EOF
+
+    systemctl --user enable --now podman.socket
+    if [ ! -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
+      NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    fi
+
+images:
+- location: "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2"
+  arch: "x86_64"
+  digest: "sha256:50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0"
+- location: "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/aarch64/images/Fedora-Cloud-Base-Generic-45-1.4.aarch64.qcow2"
+  arch: aarch64
+  digest: "sha256:1632acc8bc14d45b6c9596a0acc71b070d3748d1abdcf1a519be5c983bb0286c"
